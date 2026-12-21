@@ -1,0 +1,12 @@
+node_modules
+dist
+data
+.git
+.superpowers
+docs
+tests
+e2e
+playwright-report
+test-results
+*.log
+.DS_Store
