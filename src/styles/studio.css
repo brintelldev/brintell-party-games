@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+:root {
+  --surface-canvas: #0a0b0e;
+  --surface-panel: #12141a;
+  --surface-elevated: #1a1d26;
+  --border-subtle: rgba(244, 245, 247, 0.09);
+  --border-strong: rgba(244, 245, 247, 0.18);
+  --ink-primary: #f4f5f7;
+  --ink-secondary: #9ba3b4;
+  --ink-muted: #666e80;
+  --accent-brintell: #2e6bff;
+  --accent-brintell-hover: #3e78ff;
+  --accent-gold: #e5a93b;
+  --accent-emerald: #34d399;
+  --accent-danger: #f06565;
+}
+
+@theme {
+  --font-display: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+}
+
+body {
+  font-family: var(--font-sans);
+  caret-color: var(--accent-brintell);
+}
+
+::selection {
+  background-color: rgba(46, 107, 255, 0.32);
+  color: var(--ink-primary);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-panel {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+}
+
+.studio-btn-primary {
+  background-color: var(--accent-brintell);
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.studio-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-brintell-hover);
+}
+
+.studio-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.studio-btn-gold {
+  background-color: var(--accent-gold);
+  color: #0a0b0e;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: filter 150ms ease, transform 120ms ease;
+}
+
+.studio-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.studio-btn-gold:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent-brintell);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
