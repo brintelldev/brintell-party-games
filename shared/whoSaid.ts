@@ -5,7 +5,6 @@ const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const DEFAULT_WHO_SAID_PROMPTS: readonly string[] = [
   'Uma habilidade ou hobby que quase ninguém do time sabe que eu tenho',
   'O lugar mais inusitado de onde já trabalhei remoto',
-  'Uma mania ou ritual que faço todo dia antes de começar o expediente',
   'Se eu não trabalhasse com tecnologia, provavelmente eu seria...',
   'Uma comida que quase todo mundo ama, mas eu não suporto (ou vice-versa)',
   'A maior gafe leve ou momento engraçado que já vivi em uma reunião online',
