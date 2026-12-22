@@ -221,4 +221,40 @@ describe('server/socket authoritative multiplayer hub', () => {
     expect(rejoined.ok).toBe(true);
     expect(rejoined.data?.room.players.find((p) => p.id === j1.data!.playerId)?.score).toBe(300);
   });
+
+  it('survives malformed messages without crashing', async () => {
+    const { connect } = await setup();
+    const host = await connect();
+    const p1 = await connect();
+    const { data } = await emitAck<CreateRoomResponse>(host, 'room:create', { hostPin: '2026' });
+    const roomCode = data!.room.code;
+    const joined = await emitAck<JoinRoomResponse>(p1, 'room:join', { roomCode, name: 'Ana' });
+
+    // non-function where the ack should be
+    p1.emit('room:leave', {}, 'x');
+    // value that Number() cannot convert
+    await emitAck(host, 'data:start', { roomCode, hostPin: '2026' });
+    const bad = await emitAck(p1, 'data:guess', {
+      roomCode,
+      playerToken: joined.data!.playerToken,
+      value: { toString: 1, valueOf: 1 },
+    });
+    expect(bad.ok).toBe(false);
+    expect((await emitAck(host, 'host:return-hub', { roomCode, hostPin: '2026' })).ok).toBe(true);
+  });
+
+  it('locks PIN guessing after 5 failures without locking out the live host', async () => {
+    const { connect } = await setup();
+    const host = await connect();
+    const attacker = await connect();
+    const { data } = await emitAck<CreateRoomResponse>(host, 'room:create', { hostPin: '2026' });
+    const roomCode = data!.room.code;
+
+    for (let i = 0; i < 5; i++) {
+      await emitAck(attacker, 'host:auth', { roomCode, hostPin: `000${i}` });
+    }
+    const guess = await emitAck(attacker, 'host:auth', { roomCode, hostPin: '2026' });
+    expect(guess).toMatchObject({ ok: false, locked: true });
+    expect((await emitAck(host, 'who:start', { roomCode, hostPin: '2026' })).ok).toBe(true);
+  });
 });

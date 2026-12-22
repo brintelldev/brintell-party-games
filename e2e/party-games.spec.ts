@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { io } from 'socket.io-client';
 
 function trackPageErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -34,6 +35,11 @@ test.describe('Brintell Party Games Hub — E2E', () => {
       await host.getByRole('button', { name: 'Abrir sala no telão' }).click();
 
       await expect(host.getByText('Escolha o jogo da rodada')).toBeVisible();
+      // PIN stays off the projected screen until the host asks for it
+      await expect(host.getByText('2026')).toHaveCount(0);
+      await host.getByRole('button', { name: 'Mostrar PIN' }).click();
+      await expect(host.getByText('PIN 2026')).toBeVisible();
+      await host.getByRole('button', { name: 'Ocultar PIN' }).click();
       const roomCode = (await host.getByTestId('room-code').innerText()).trim();
       expect(roomCode).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
 
@@ -124,6 +130,40 @@ test.describe('Brintell Party Games Hub — E2E', () => {
       await hostCtx.close();
       await p1Ctx.close();
       await p2Ctx.close();
+    }
+  });
+
+  test('needle lands on the winning card when the ruler wraps into several rows', async ({ page, baseURL }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Abrir telão' }).click();
+    await page.getByRole('button', { name: 'Abrir sala no telão' }).click();
+    const roomCode = (await page.getByTestId('room-code').innerText()).trim();
+
+    const bots = Array.from({ length: 8 }, () => io(baseURL!, { transports: ['websocket'] }));
+    try {
+      const tokens = await Promise.all(
+        bots.map(async (bot, i) => (await bot.emitWithAck('room:join', { roomCode, name: `Bot ${i}` })).data.playerToken),
+      );
+      await page.getByRole('button', { name: 'Iniciar Do Dado à Decisão' }).click();
+      await expect(page.getByText('palpites enviados até agora')).toBeVisible();
+      // all guesses below every real answer, so the winner is the last card (second row)
+      await Promise.all(
+        bots.map((bot, i) => bot.emitWithAck('data:guess', { roomCode, playerToken: tokens[i], value: (i + 1) / 100 })),
+      );
+      await page.getByRole('button', { name: 'Mostrar régua e abrir apostas' }).click();
+      await page.getByRole('button', { name: 'Revelar resposta oficial' }).click();
+
+      await expect
+        .poll(async () => {
+          const needle = (await page.getByTestId('data-needle').boundingBox())!;
+          const card = (await page.locator('[data-winner]').boundingBox())!;
+          const dx = Math.abs(needle.x + needle.width / 2 - (card.x + card.width / 2));
+          const dy = Math.abs(needle.y + needle.height / 2 - card.y);
+          return Math.max(dx, dy);
+        })
+        .toBeLessThan(20);
+    } finally {
+      bots.forEach((bot) => bot.disconnect());
     }
   });
 });

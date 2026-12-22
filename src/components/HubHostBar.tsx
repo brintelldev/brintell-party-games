@@ -33,6 +33,7 @@ export function HubHostBar({
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [showPin, setShowPin] = useState(false);
 
   const joinUrl = useMemo(() => {
     const url = new URL(window.location.href);
@@ -113,9 +114,16 @@ export function HubHostBar({
               {onlineCount} online
             </span>
 
-            <span className="hidden font-mono text-xs text-[#666E80] tabular-nums md:inline">
-              PIN {hostPin}
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowPin((v) => !v)}
+              className="font-mono text-xs text-[#666E80] tabular-nums hover:text-[#F4F5F7]"
+            >
+              {showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+            </button>
+            {showPin && (
+              <span className="font-mono text-xs text-[#9BA3B4] tabular-nums">PIN {hostPin}</span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

@@ -101,6 +101,8 @@ export interface RoomSnapshot {
 export interface ActionResult<T = undefined> {
   ok: boolean;
   error?: string;
+  /** PIN attempts temporarily blocked: keep the saved host session */
+  locked?: boolean;
   data?: T;
 }
 

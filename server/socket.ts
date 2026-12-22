@@ -231,16 +231,27 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
     if (prevRoom) broadcastState(prevRoom);
   }
 
-  function verifyHost(roomCodeRaw: unknown, hostPinRaw: unknown) {
+  // ponytail: per-room in-memory lock; an attacker can keep new host logins locked out,
+  // but sockets that already proved the PIN are unaffected.
+  const pinFailures = new Map<string, { count: number; until: number }>();
+
+  function verifyHost(socket: Socket, roomCodeRaw: unknown, hostPinRaw: unknown) {
     if (typeof roomCodeRaw !== 'string') {
       return { ok: false as const, error: 'Código da sala inválido.' };
     }
     const room = store.getRoom(roomCodeRaw);
     if (!room) return { ok: false as const, error: 'Sala não encontrada.' };
+    let failures = pinFailures.get(room.code);
+    if (failures && Date.now() >= failures.until) failures = undefined;
+    if (socket.data.hostOf !== room.code && failures && failures.count >= 5) {
+      return { ok: false as const, locked: true, error: 'Muitas tentativas de PIN. Aguarde um minuto.' };
+    }
     const pin = sanitizePin(hostPinRaw);
     if (!pin || pin !== room.hostPin) {
+      pinFailures.set(room.code, { count: (failures?.count ?? 0) + 1, until: Date.now() + 60_000 });
       return { ok: false as const, error: 'PIN do apresentador inválido.' };
     }
+    socket.data.hostOf = room.code;
     return { ok: true as const, room };
   }
 
@@ -256,7 +267,21 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
   }
 
   io.on('connection', (socket) => {
-    socket.on(
+    // Untrusted input: the ack may not be a function, and a hostile payload may throw
+    // inside a handler. Either one would otherwise kill the process.
+    function on<P, R>(event: string, handler: (payload: P, ack?: (res: R) => void) => void): void {
+      socket.on(event, (payload: P, ack?: unknown) => {
+        const reply = typeof ack === 'function' ? (ack as (res: unknown) => void) : undefined;
+        try {
+          handler(payload, reply);
+        } catch (err) {
+          console.error(`[socket] ${event}`, err);
+          reply?.({ ok: false, error: 'Requisição inválida.' });
+        }
+      });
+    }
+
+    on(
       'room:create',
       (
         payload: { hostPin?: string } | undefined,
@@ -270,20 +295,21 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
         }
         store.createRoom(code, hostPin);
         getRuntime(code);
+        socket.data.hostOf = code;
         socket.join(code);
         ack?.({ ok: true, data: { room: buildSnapshot(code)!, hostPin } });
       },
     );
 
-    socket.on(
+    on(
       'host:auth',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
-          ack?.({ ok: false, error: auth.error });
+          ack?.({ ok: false, error: auth.error, locked: auth.locked });
           return;
         }
         leaveCurrentRooms(socket);
@@ -292,7 +318,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'room:join',
       (
         payload: { roomCode?: string; name?: string; squad?: string; playerToken?: string } | undefined,
@@ -345,18 +371,18 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on('room:leave', (_payload: unknown, ack?: (res: ActionResult) => void) => {
+    on('room:leave', (_payload: unknown, ack?: (res: ActionResult) => void) => {
       leaveCurrentRooms(socket);
       ack?.({ ok: true });
     });
 
-    socket.on(
+    on(
       'host:return-hub',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -371,13 +397,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'host:reset-scores',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -391,13 +417,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
     // =========================================================================
     // GAME 1: QUEM DISSE ISSO?
     // =========================================================================
-    socket.on(
+    on(
       'who:start',
       (
         payload: { roomCode?: string; hostPin?: string; prompts?: string[] } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -431,7 +457,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'who:submit-answers',
       (
         payload: { roomCode?: string; playerToken?: string; answers?: string[] } | undefined,
@@ -461,13 +487,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'who:begin-voting',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -512,7 +538,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'who:vote',
       (
         payload: { roomCode?: string; playerToken?: string; suspectId?: string } | undefined,
@@ -550,13 +576,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'who:reveal',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -605,13 +631,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'who:next',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -643,7 +669,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
     // =========================================================================
     // GAME 2: DO DADO À DECISÃO
     // =========================================================================
-    socket.on(
+    on(
       'data:start',
       (
         payload:
@@ -656,7 +682,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
           | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -700,7 +726,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'data:guess',
       (
         payload: { roomCode?: string; playerToken?: string; value?: number } | undefined,
@@ -735,13 +761,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'data:begin-betting',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -767,7 +793,7 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'data:bet',
       (
         payload:
@@ -823,13 +849,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'data:reveal',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;
@@ -866,13 +892,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
       },
     );
 
-    socket.on(
+    on(
       'data:next',
       (
         payload: { roomCode?: string; hostPin?: string } | undefined,
         ack?: (res: ActionResult<RoomSnapshot>) => void,
       ) => {
-        const auth = verifyHost(payload?.roomCode, payload?.hostPin);
+        const auth = verifyHost(socket, payload?.roomCode, payload?.hostPin);
         if (!auth.ok) {
           ack?.({ ok: false, error: auth.error });
           return;

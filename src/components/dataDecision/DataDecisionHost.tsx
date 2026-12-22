@@ -38,23 +38,22 @@ export function DataDecisionHost({
     return () => window.clearInterval(id);
   }, [state.phaseEndsAt]);
 
-  // GSAP dramatic needle sweep on answer reveal
+  // GSAP dramatic needle sweep on answer reveal. The ruler wraps into rows, so the
+  // target is measured from the winning card, not derived from its index.
   useEffect(() => {
-    if (state.phase !== 'reveal' || !state.reveal || !needleRef.current) return;
-    const winIdx = state.rulerSlots.findIndex((s) => s.id === state.reveal!.winningSlotId);
-    const total = Math.max(1, state.rulerSlots.length);
-    const targetPct = ((winIdx + 0.5) / total) * 100;
+    const needle = needleRef.current;
+    const winner = needle?.parentElement?.querySelector<HTMLElement>('[data-winner]');
+    if (state.phase !== 'reveal' || !needle || !winner) return;
+    const target = () => ({ left: winner.offsetLeft + winner.offsetWidth / 2, top: winner.offsetTop });
 
     gsap.fromTo(
-      needleRef.current,
-      { left: '0%', opacity: 0 },
-      {
-        left: `${targetPct}%`,
-        opacity: 1,
-        duration: 1.05,
-        ease: 'power3.out',
-      },
+      needle,
+      { left: 0, top: target().top, opacity: 0 },
+      { ...target(), opacity: 1, duration: 1.05, ease: 'power3.out' },
     );
+    const realign = () => gsap.set(needle, target());
+    window.addEventListener('resize', realign);
+    return () => window.removeEventListener('resize', realign);
   }, [state.phase, state.reveal, state.rulerSlots]);
 
   if (state.phase === 'podium') {
@@ -136,13 +135,12 @@ export function DataDecisionHost({
         <section className="relative pt-6">
           {/* GSAP Sweep Needle during reveal */}
           {state.phase === 'reveal' && (
-            <div className="pointer-events-none relative mb-3 h-6 w-full">
-              <div
-                ref={needleRef}
-                className="absolute top-0 -translate-x-1/2 rounded-md bg-[#E5A93B] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#0A0B0E] tabular-nums"
-              >
-                {state.reveal?.trueAnswer.toLocaleString('pt-BR')}
-              </div>
+            <div
+              ref={needleRef}
+              data-testid="data-needle"
+              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-md bg-[#E5A93B] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#0A0B0E] tabular-nums opacity-0"
+            >
+              {state.reveal?.trueAnswer.toLocaleString('pt-BR')}
             </div>
           )}
 
@@ -158,6 +156,8 @@ export function DataDecisionHost({
                   key={slot.id}
                   layout
                   layoutId={slot.id}
+                  data-slot={slot.id}
+                  data-winner={isWinner || undefined}
                   transition={{ type: 'spring', stiffness: 360, damping: 30 }}
                   className={`flex flex-col justify-between rounded-xl border p-4 ${
                     isWinner

@@ -142,6 +142,8 @@ export function usePartySocket() {
               setRole('host');
               setHostPin(saved.hostPin!);
               setRoom(res.data);
+            } else if (res?.locked) {
+              setError(`${res.error} Depois recarregue a página.`);
             } else if (!err) {
               resetLocalState();
             }
