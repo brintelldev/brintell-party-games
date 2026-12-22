@@ -27,7 +27,7 @@ npm run test:e2e  # Playwright E2E (Chromium Desktop Telão + Mobile)
 
 ```bash
 docker compose up -d --build
-curl http://127.0.0.1:3001/api/health
+curl http://127.0.0.1:8093/api/health
 ```
 
-*(Roda na porta `3001` por padrão para conviver lado a lado com o `brintell-bingo-3d` na porta `3000`.)*
+*(O Docker Compose publica na porta `8093` para conviver lado a lado com o `brintell-bingo-3d` na porta `3000`.)*
