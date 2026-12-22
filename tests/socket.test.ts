@@ -36,8 +36,8 @@ describe('server/socket authoritative multiplayer hub', () => {
     const baseUrl = `http://127.0.0.1:${port}`;
     const sockets: Socket[] = [];
 
-    const connect = async () => {
-      const s = createClient(baseUrl, { transports: ['websocket'] });
+    const connect = async (extraHeaders?: Record<string, string>) => {
+      const s = createClient(baseUrl, { transports: ['websocket'], extraHeaders });
       sockets.push(s);
       await new Promise<void>((r) => s.once('connect', r));
       return s;
@@ -256,5 +256,53 @@ describe('server/socket authoritative multiplayer hub', () => {
     const guess = await emitAck(attacker, 'host:auth', { roomCode, hostPin: '2026' });
     expect(guess).toMatchObject({ ok: false, locked: true });
     expect((await emitAck(host, 'who:start', { roomCode, hostPin: '2026' })).ok).toBe(true);
+  });
+
+  it('limits room creation per client address', async () => {
+    const { connect } = await setup();
+    const attacker = await connect({ 'x-forwarded-for': '203.0.113.9' });
+    for (let i = 0; i < 10; i++) {
+      expect((await emitAck(attacker, 'room:create', {})).ok).toBe(true);
+    }
+    expect((await emitAck(attacker, 'room:create', {})).ok).toBe(false);
+    // a spoofed first entry does not help: only the one appended by the proxy counts
+    const spoofed = await connect({ 'x-forwarded-for': '1.2.3.4, 203.0.113.9' });
+    expect((await emitAck(spoofed, 'room:create', {})).ok).toBe(false);
+    const other = await connect({ 'x-forwarded-for': '198.51.100.7' });
+    expect((await emitAck(other, 'room:create', {})).ok).toBe(true);
+  });
+
+  it('caps players per room without blocking returning players', async () => {
+    const { connect } = await setup();
+    const host = await connect();
+    const p = await connect();
+    const { data } = await emitAck<CreateRoomResponse>(host, 'room:create', {});
+    const roomCode = data!.room.code;
+    const join = (playerToken?: string) =>
+      emitAck<JoinRoomResponse>(p, 'room:join', { roomCode, name: 'Ana', playerToken });
+
+    const first = await join();
+    for (let i = 1; i < 60; i++) expect((await join()).ok).toBe(true);
+    expect((await join()).ok).toBe(false);
+    expect((await join(first.data!.playerToken)).ok).toBe(true);
+  });
+
+  it('bounds what a client can make the server store', async () => {
+    const { connect } = await setup();
+    const host = await connect();
+    const p = await connect();
+    const { data } = await emitAck<CreateRoomResponse>(host, 'room:create', {});
+    const roomCode = data!.room.code;
+
+    const joined = await emitAck<JoinRoomResponse>(p, 'room:join', {
+      roomCode,
+      name: 'Ana',
+      playerToken: 'x'.repeat(5_000),
+    });
+    expect(joined.data!.playerToken.length).toBeLessThanOrEqual(64);
+
+    const dropped = new Promise((r) => p.once('disconnect', r));
+    p.emit('room:join', { roomCode, name: 'Ana', playerToken: 'x'.repeat(100_000) });
+    expect(await dropped).toBe('transport close');
   });
 });

@@ -26,6 +26,10 @@ import {
 } from '../shared/whoSaid.js';
 import type { SqlitePartyStore } from './db.js';
 
+const MAX_PLAYERS_PER_ROOM = 60;
+const MAX_ROOMS_PER_IP = 10;
+const ROOM_WINDOW_MS = 10 * 60_000;
+
 interface SocketIdentity {
   roomCode: string;
   playerId: string;
@@ -235,6 +239,17 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
   // but sockets that already proved the PIN are unaffected.
   const pinFailures = new Map<string, { count: number; until: number }>();
 
+  // ponytail: per-address in-memory window; many addresses can still create many rooms,
+  // add old-room cleanup or auth on room:create if the app stays public.
+  const roomCreations = new Map<string, number[]>();
+
+  // Behind the proxy the last X-Forwarded-For entry is the one nginx appended;
+  // earlier entries are whatever the client sent.
+  function clientAddress(socket: Socket): string {
+    const forwarded = socket.handshake.headers['x-forwarded-for'];
+    return String(forwarded ?? '').split(',').pop()!.trim() || socket.handshake.address;
+  }
+
   function verifyHost(socket: Socket, roomCodeRaw: unknown, hostPinRaw: unknown) {
     if (typeof roomCodeRaw !== 'string') {
       return { ok: false as const, error: 'Código da sala inválido.' };
@@ -287,6 +302,13 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
         payload: { hostPin?: string } | undefined,
         ack?: (res: ActionResult<CreateRoomResponse>) => void,
       ) => {
+        const address = clientAddress(socket);
+        const recent = (roomCreations.get(address) ?? []).filter((t) => Date.now() - t < ROOM_WINDOW_MS);
+        if (recent.length >= MAX_ROOMS_PER_IP) {
+          ack?.({ ok: false, error: 'Muitas salas criadas. Aguarde alguns minutos.' });
+          return;
+        }
+        roomCreations.set(address, [...recent, Date.now()]);
         leaveCurrentRooms(socket);
         const hostPin = sanitizePin(payload?.hostPin) || String(randomInt(1000, 10000));
         let code = generateRoomCode(cryptoRandom);
@@ -341,10 +363,14 @@ export function attachPartySocket(io: Server, store: SqlitePartyStore): void {
           return;
         }
 
-        const token =
-          typeof payload?.playerToken === 'string' && payload.playerToken.trim()
-            ? payload.playerToken.trim()
-            : randomUUID();
+        const token = sanitizeText(payload?.playerToken, 64) || randomUUID();
+        if (
+          !store.getPlayerByToken(room.code, token) &&
+          store.listPlayers(room.code).length >= MAX_PLAYERS_PER_ROOM
+        ) {
+          ack?.({ ok: false, error: 'Sala lotada.' });
+          return;
+        }
 
         const player = store.upsertPlayer(room.code, token, name, squad);
         leaveCurrentRooms(socket);

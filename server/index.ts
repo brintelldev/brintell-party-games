@@ -52,6 +52,7 @@ export function createAppServer(options?: {
   const corsOrigin =
     process.env.CORS_ORIGIN || (process.env.NODE_ENV === 'production' ? false : true);
   const io = new SocketIOServer(httpServer, {
+    maxHttpBufferSize: 64 * 1024,
     cors: {
       origin: corsOrigin,
       methods: ['GET', 'POST'],
